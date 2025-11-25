@@ -2,18 +2,16 @@ import os
 from datetime import datetime
 from email.mime.text import MIMEText
 import smtplib
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright, Error
 
 # =============================
-# CONFIG (taken from GitHub secrets)
+# CONFIG
 # =============================
 
 MOVIE_URL = os.environ.get(
     "MOVIE_URL",
     "https://in.bookmyshow.com/bengaluru/movies/mastiii-4/ET00464040"
 ).strip()
-
-BOOK_TICKETS_MARKER = os.environ.get("BOOK_TICKETS_MARKER", "book tickets").lower()
 
 SMTP_SERVER = "smtp.gmail.com"
 SMTP_PORT = 587
@@ -32,7 +30,10 @@ def check_tickets_available() -> bool:
     print(f"[{now}] [BOT] Checking tickets on {MOVIE_URL}")
 
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
+        browser = p.chromium.launch(
+            headless=True,
+            args=["--no-sandbox"]  # safer for Render
+        )
         context = browser.new_context(
             user_agent=(
                 "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -41,20 +42,33 @@ def check_tickets_available() -> bool:
             )
         )
         page = context.new_page()
+
+        # Go to the movie page and let JS load
         page.goto(MOVIE_URL, wait_until="networkidle")
+        print(f"[BOT] Page title: {page.title()}")
+        print(f"[BOT] Final URL: {page.url}")
 
-        # Get HTML
-        html = page.content().lower()
+        try:
+            # Give it a couple more seconds just in case
+            page.wait_for_timeout(3000)
 
-        # 🔍 DEBUG: save what GitHub Actions actually sees
-        with open("debug_bms.html", "w", encoding="utf-8") as f:
-            f.write(html)
+            # ---- REAL CTA CHECK (no cheating) ----
+            # Look for a button whose accessible name is "Book tickets"
+            button = page.get_by_role("button", name="Book tickets")
+            visible = button.is_visible()
+            print(f"[BOT] Playwright CTA visible? {visible}")
 
-        browser.close()
+            # Optional: dump a tiny debug HTML fragment around the button
+            if visible:
+                snippet = button.inner_text()
+                print(f"[BOT] Button text seen: '{snippet}'")
+        except Error as e:
+            print(f"[ERROR] While checking CTA: {e}")
+            visible = False
+        finally:
+            browser.close()
 
-    available = BOOK_TICKETS_MARKER in html
-    print(f"[BOT] HTML length = {len(html)}, CTA present? {available}")
-    return available
+    return visible
 
 
 # =============================
@@ -65,7 +79,8 @@ def send_email_notification():
     subject = "🎟 Mastiii Ticket Bot Alert – BOOK NOW"
     body = (
         "Yo Kanna,\n\n"
-        "Your GitHub Actions ticket bot detected 'Book tickets' on BookMyShow.\n\n"
+        "Your Render cron ticket bot detected the red 'Book tickets' CTA on "
+        "BookMyShow.\n\n"
         f"Movie URL:\n{MOVIE_URL}\n\n"
         "Time to book! (This is an automated alert.)\n\n"
         "– Ticket Bot 🤖"
@@ -95,7 +110,7 @@ def main():
     if not FROM_EMAIL or not FROM_PASSWORD or not TO_EMAIL:
         print(
             "[ERROR] Missing env vars: FROM_EMAIL, FROM_PASSWORD, or TO_EMAIL.\n"
-            "Make sure GitHub Secrets are set correctly."
+            "Make sure Render environment variables are set correctly."
         )
         return
 
