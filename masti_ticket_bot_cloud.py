@@ -10,7 +10,7 @@ from playwright.sync_api import sync_playwright, Error
 
 MOVIE_URL = os.environ.get(
     "MOVIE_URL",
-    "https://in.bookmyshow.com/bengaluru/movies/mastiii-4/ET00464040"
+    "https://in.bookmyshow.com/movies/bengaluru/avatar-fire-and-ash/ET00407893"
 ).strip()
 
 SMTP_SERVER = "smtp.gmail.com"
